@@ -448,6 +448,10 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 .ff-hero h1 { font-size:clamp(30px,3.2vw,47px); line-height:1.2; margin:0 0 14px; padding:0; font-weight:750; }
 .ff-hero h1 span { background:linear-gradient(transparent 72%,#b9ebdb 72%,#b9ebdb 94%,transparent 94%); }
 .ff-hero p { color:var(--muted); margin:0; font-size:17px; }
+.ff-catalog { background:#edf7f1; border:1px solid #91b9a7; border-left:4px solid #277f6b; border-radius:10px 7px 11px 8px; padding:14px 18px; margin:0 0 24px; color:#203c31; }
+.ff-catalog strong { color:#203c31; font-size:15px; }
+.ff-catalog-list { display:flex; flex-wrap:wrap; gap:7px; margin-top:9px; }
+.ff-catalog-chip { display:inline-block; background:#fff; border:1px solid #9fbcad; color:#244c3b; border-radius:6px; padding:3px 10px; font-size:13px; font-weight:600; }
 .ff-kicker { color:var(--teal); font:700 11px/1.5 system-ui,sans-serif; letter-spacing:.13em; text-transform:uppercase; }
 .ff-heading { font-size:25px; font-weight:700; margin:0 0 14px; }
 .ff-muted { font-size:13px; color:var(--muted); }
@@ -584,9 +588,9 @@ def cards_with_measurements(cards):
     return result
 
 
-def render_evidence(st, cards, priorities=None):
+def render_evidence(st, cards, priorities=None, limitations=None):
     from html import escape
-    tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews"])
+    tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews", "Tradeoffs and limitations"])
     with tabs[0]:
         cards = cards_with_measurements(cards)
         st.markdown("**Measured comparisons for your top priorities**")
@@ -634,6 +638,16 @@ def render_evidence(st, cards, priorities=None):
                     st.write(review["product"])
                     st.write(review["review"])
         st.caption("Up to three excerpts ranked by project wording and ranked-priority terms. Positive and negative reviews are eligible. Word relevance is not factual confidence or an overall customer-satisfaction score. General examples are labeled when no wording matches.")
+
+
+    with tabs[3]:
+        with st.expander("Tradeoffs and limitations", expanded=True):
+            notes = limitations or [
+                "Strength values are specimen indicators, not guarantees for finished parts.",
+                "Exact printing settings may affect results.",
+            ]
+            for limitation in notes:
+                st.write("• " + limitation)
 
 
 def render_recommendation(st, result):
@@ -722,6 +736,13 @@ def main():
     except (OSError, ValueError):
         st.info("Add the prepared CSVs to the data folder, or run 01_prepare_data.ipynb first.")
         return
+
+    available_materials = sorted(set(performance.Material) & set(descriptions.Material))
+    from html import escape
+    material_tags = "".join(f'<span class="ff-catalog-chip">{escape(name)}</span>' for name in available_materials)
+    st.markdown('<div class="ff-catalog"><strong>Find your fit from '
+                + str(len(available_materials)) + ' available filaments</strong>'
+                + '<div class="ff-catalog-list">' + material_tags + '</div></div>', unsafe_allow_html=True)
 
     if page == "About the data":
         with st.container(border=True, key="panel_about"):
@@ -827,12 +848,13 @@ def main():
                     answer = result["answer"]
                     cards = [result["evidence"][answer[key]] for key in ["recommended_material", "alternative_material"]]
                     priorities = st.session_state.get("submitted_priorities") or priority_ranking_from_text(st.session_state.get("submitted_project", ""))
-                    render_evidence(st, cards, priorities)
+                    render_evidence(st, cards, priorities, answer["limitations"])
                 else:
-                    tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews"])
+                    tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews", "Tradeoffs and limitations"])
                     for tab, text in zip(tabs, ["See measured comparisons for your top three ranked priorities.",
                                                "Read the supplied material characteristics and application notes.",
-                                               "Inspect product-specific printing experiences and their source IDs."]):
+                                               "Inspect product-specific printing experiences and their source IDs.",
+                                               "Review tradeoffs and limitations after submitting your project."]):
                         with tab:
                             st.info(text)
                     st.caption("Submit a project to see supporting evidence. No example result is presented as a real recommendation.")
