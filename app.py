@@ -614,12 +614,8 @@ def render_evidence(st, cards, priorities=None):
                     f'<div class="ff-bar-track"><div class="ff-bar {"alt" if index else ""}" style="width:{width:.2f}%"></div></div>'
                     f'<span>{escape(label)}</span></div>', unsafe_allow_html=True)
             st.caption(metric["note"])
-        st.caption("These are original measurements from the selected experimental rows. Bar lengths are relative within each metric, not normalized ratings or confidence scores.")
         if any(not c["exact_settings_match"] for c in cards):
-            st.info("An exact settings match is unavailable for at least one material. Check the actual settings below before comparing.")
-        with st.expander("View measurements and actual print settings"):
-            st.dataframe(comparison_table(cards), hide_index=True, use_container_width=True)
-        st.caption("Experiments can differ in recorded settings and unrecorded test conditions. These comparisons are not guarantees for the finished part.")
+            st.info("An exact settings match is unavailable for at least one material; these measurements use the nearest available experimental settings.")
     with tabs[1]:
         for card in cards:
             st.markdown(f'**{card["material"]}** · `{card["description"]["source_id"]}`')
@@ -832,11 +828,6 @@ def main():
                     cards = [result["evidence"][answer[key]] for key in ["recommended_material", "alternative_material"]]
                     priorities = st.session_state.get("submitted_priorities") or priority_ranking_from_text(st.session_state.get("submitted_project", ""))
                     render_evidence(st, cards, priorities)
-                    if answer["limitations"]:
-                        with st.expander("Tradeoffs and limitations", expanded=True):
-                            for limitation in answer["limitations"]:
-                                st.write("• " + limitation)
-                    st.caption("Results reflect your last submitted project. Edit the inputs and submit again to update them.")
                 else:
                     tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews"])
                     for tab, text in zip(tabs, ["See measured comparisons for your top three ranked priorities.",
