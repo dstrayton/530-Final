@@ -309,6 +309,8 @@ a missing temperature certification. Do not ask users to relax an explicit requi
 certification or safety requirement to obtain a recommendation.
 When user priorities are ranked, 1 is the HIGHEST priority and 5 is the LOWEST.
 Respect their relative order; do not interpret these ranks as 1-low/5-high ratings.
+Users may rank only three or four priorities. Unranked priorities are unspecified,
+not automatically lowest priority. Do not invent ranks for them.
 """
 
 
@@ -434,7 +436,7 @@ MATERIAL_ART = {
 
 STYLE = """
 <style>
-:root { --ink:#263632; --muted:#65776f; --mint:#b9ebdb; --teal:#277f6b; --paper:#fcfcf8; }
+:root { --ink:#263632; --muted:#465b52; --mint:#b9ebdb; --teal:#277f6b; --paper:#fcfcf8; }
 .stApp { background:var(--paper); color:var(--ink); }
 .block-container { max-width:1400px; padding-top:1.6rem; padding-bottom:2rem; }
 [data-testid="stHeader"] { background:transparent; }
@@ -458,6 +460,19 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-testid="stForm"] { border:0; padding:0; }
 [data-testid="stTextArea"] textarea { background:#fff; color:var(--ink); border:1px solid #a6b4a9; border-radius:8px; line-height:1.6; }
 [data-baseweb="select"]>div { background:#f6f8f3; color:var(--ink); border-color:#a6b4a9; border-radius:7px; }
+/* Explicit light surfaces keep controls readable even with a dark Streamlit theme. */
+[data-testid="stTextArea"] textarea::placeholder { color:#56665f !important; opacity:1 !important; }
+[data-testid="stTextArea"] textarea { color:#20372e !important; -webkit-text-fill-color:#20372e !important; background:#fff !important; }
+[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:#f0f6f2 !important; color:#20372e !important; }
+[data-baseweb="select"] span, [data-baseweb="select"] input { color:#20372e !important; -webkit-text-fill-color:#20372e !important; }
+[data-baseweb="select"] svg { fill:#20372e !important; }
+[data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"] { background:#fff !important; color:#20372e !important; }
+[role="option"] * { color:#20372e !important; }
+[role="option"]:hover, [role="option"][aria-selected="true"] { background:#ccebdd !important; }
+[data-testid="stAlert"] { background:#edf5f1 !important; color:#20372e !important; border:1px solid #94b3a4; }
+[data-testid="stAlert"] p, [data-testid="stAlert"] li, [data-testid="stAlert"] svg { color:#20372e !important; }
+[data-testid="stCaptionContainer"] p { color:#465b52 !important; }
+[data-testid="stExpander"] details, [data-testid="stExpander"] summary { background:#fff; color:#20372e; }
 [data-testid="stSlider"] [data-baseweb="slider"]>div>div { background:#a9decc; }
 [data-testid="stSlider"] [role="slider"] { background:#fff; border:2px solid #397e67; }
 [data-testid="stSlider"] [data-testid="stThumbValue"] { color:#277f6b; }
@@ -674,13 +689,22 @@ def available_priority_choices(rank_index, selections):
     return [""] + [name for name in PRIORITY_NAMES if name not in used_elsewhere]
 
 
+def valid_priority_ranking(priorities):
+    """Accept three to five distinct priorities in consecutive rank order."""
+    return (3 <= len(priorities) <= 5
+            and set(priorities).issubset(PRIORITY_NAMES)
+            and all(type(rank) is int for rank in priorities.values())
+            and set(priorities.values()) == set(range(1, len(priorities) + 1)))
+
+
 def format_priority_ranking(priorities):
-    """Require a complete ranking and make its direction explicit to the LLM."""
-    if set(priorities) != set(PRIORITY_NAMES) or set(priorities.values()) != {1, 2, 3, 4, 5}:
-        raise ValueError("Use each priority rank from 1 to 5 exactly once.")
+    """Only selected priorities are ranked; unselected ones remain unspecified."""
+    if not valid_priority_ranking(priorities):
+        raise ValueError("Choose three distinct priorities; optional ranks must follow in order.")
     ordered = sorted(priorities.items(), key=lambda item: item[1])
     return ("Priority ranking (1 = highest priority; 5 = lowest priority):\n"
-            + "\n".join(f"{rank}. {name}" for name, rank in ordered))
+            + "\n".join(f"{rank}. {name}" for name, rank in ordered)
+            + "\nUnranked priorities are unspecified, not automatically lowest priority.")
 
 
 def main():
@@ -743,21 +767,34 @@ def main():
                     project = st.text_area("What are you making?", height=115,
                         placeholder="A rigid indoor electronics enclosure with a clean finish.")
                     st.markdown("**Rank your priorities**")
-                    st.caption("1 = highest priority · 5 = lowest priority. Choose a different priority for each rank.")
-                    st.caption("Selected priorities disappear from the other lists. Clear a selection to make it available again.")
+                    st.caption("1 = highest priority · 5 = lowest priority")
+
+                    def clear_optional_ranks():
+                        if not st.session_state.get("include_rank_4", False):
+                            st.session_state["include_rank_5"] = False
+                            st.session_state.pop("priority_at_rank_4", None)
+                        if not st.session_state.get("include_rank_5", False):
+                            st.session_state.pop("priority_at_rank_5", None)
+
+                    clear_optional_ranks()
                     selections = [st.session_state.get(f"priority_at_rank_{rank}", "")
                                   for rank in range(1, 6)]
                     priorities = {}
                     for index in range(5):
                         rank = index + 1
+                        if rank > 3:
+                            enabled = st.checkbox(f"Add {'fourth' if rank == 4 else 'fifth'} priority",
+                                key=f"include_rank_{rank}", on_change=clear_optional_ranks)
+                            if not enabled:
+                                break
                         choices = available_priority_choices(index, selections)
                         current = selections[index]
                         selected = st.selectbox(
-                            f"Rank {rank}" + (" — highest priority" if rank == 1 else " — lowest priority" if rank == 5 else ""),
+                            f"Rank {rank}" + (" — highest priority" if rank == 1 else " (optional)" if rank > 3 else ""),
                             choices, index=choices.index(current) if current in choices else 0,
                             format_func=lambda name: name or "— Select a priority —",
-                            key=f"priority_at_rank_{rank}",
-                            help="Each priority can appear once. Choose the blank option to clear this rank.")
+                            key=f"priority_at_rank_{rank}")
+                        selections[index] = selected
                         if selected:
                             priorities[selected] = rank
                     with st.expander("Print settings (optional)"):
@@ -770,8 +807,8 @@ def main():
                 st.session_state.pop("result", None)
                 if not project.strip():
                     st.warning("Describe your project first, then choose Recommend filament.")
-                elif set(priorities) != set(PRIORITY_NAMES) or set(priorities.values()) != {1, 2, 3, 4, 5}:
-                    st.warning("Choose one different priority for every rank from 1 to 5 before submitting.")
+                elif not valid_priority_ranking(priorities):
+                    st.warning("Choose a different priority for ranks 1–3. If you select a fifth priority, select a fourth first.")
                 else:
                     settings = {"layer": layer, "infill": infill, "speed": speed, "pattern": pattern}
                     try:
