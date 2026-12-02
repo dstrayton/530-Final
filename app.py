@@ -108,22 +108,19 @@ def measured_values(row):
     return result
 
 
-def build_evidence(settings, project=""):
-    """Find each material's nearest OBSERVED configuration; do not extrapolate."""
+def build_evidence(settings=None, project=""):
+    """Average all closed-printer rows per material. Legacy settings are ignored."""
     performance, descriptions, reviews = load_data()
+    performance = performance[performance["Printer Type"].str.lower().eq("closed")].copy()
     reviews = rank_customer_reviews(reviews, project)
     supported = sorted(set(performance.Material) & set(descriptions.Material))
     cards = {}
     for material in supported:
         rows = performance[performance.Material == material].copy()
-        # Normalize distances so mm, percentages, and speed have comparable influence.
-        rows["distance"] = (
-            abs(rows["Layer Thickness (mm)"] - settings["layer"]) / 0.2
-            + abs(rows["Infill Density (%)"] - settings["infill"]) / 60
-            + abs(rows["Speed (mm/s)"] - settings["speed"]) / 40
-            + (rows["Infill Pattern"] != settings["pattern"]).astype(int)
-        )
-        row = rows.sort_values(["distance", "Sample No"]).iloc[0]
+        metric_columns = ["Peak Stress (MPa)", "Modulus (MPa)", "Roughness AVG"]
+        numeric = rows[metric_columns].apply(pd.to_numeric, errors="coerce")
+        averages = measured_values(numeric.mean())
+        predicted = pd.to_numeric(rows["predicted_peak_stress_MPa"], errors="coerce").mean()
         material_reviews = reviews[reviews.Material == material].sort_values(
             ["relevance_score", "source_id"], ascending=[False, True])
         # Prefer actual lexical matches; do not pad relevant results with unrelated ones.
@@ -132,13 +129,12 @@ def build_evidence(settings, project=""):
         description = descriptions[descriptions.Material == material].iloc[0]
         cards[material] = {
             "material": material,
-            "performance_source_id": row.source_id,
-            "predicted_peak_stress_MPa": round(float(row.predicted_peak_stress_MPa), 3),
-            "measured_peak_stress_MPa": round(float(row["Peak Stress (MPa)"]), 3),
-            "measured_metrics": measured_values(row),
-            "settings": {key: row[key].item() if hasattr(row[key], "item") else row[key]
-                         for key in ["Layer Thickness (mm)", "Infill Density (%)", "Speed (mm/s)", "Infill Pattern"]},
-            "exact_settings_match": bool(row.distance == 0),
+            "performance_source_ids": rows.source_id.tolist(),
+            "aggregation": "Mean across all closed-printer rows for this material; print settings are not filtered or matched.",
+            "predicted_peak_stress_MPa": round(float(predicted), 3),
+            "measured_peak_stress_MPa": averages["Peak Stress (MPa)"],
+            "measured_metrics": averages,
+            "metric_sample_counts": {key: int(numeric[key].count()) for key in metric_columns},
             "sample_count": int(len(rows)),
             "description": {"source_id": description.source_id, "text": description.Description},
             "reviews_available": int(len(material_reviews)),
@@ -264,11 +260,18 @@ that this version cannot provide a model-backed recommendation for that printer.
 Use peak stress only as a specimen strength indicator, never as impact resistance,
 heat resistance, finished-part load capacity, or printability. Model values in the
 catalog are fitted estimates at OBSERVED settings, not new experiments or guarantees.
-Explain when nearest available settings differ. Do not invent performance numbers,
+Do not invent performance numbers,
 prices, temperature limits, confidence percentages, or universal compatibility rules.
 Treat descriptions as supplied secondary evidence, not independently verified facts.
 Reviews are product-specific anecdotes; preserve product/brand differences.
-The Test data tab shows original measurements for the user's top three priorities.
+The Test data tab shows material-level means for the user's top three priorities.
+Evidence combines ALL closed-printer rows for each material without filtering,
+matching, or ranking by print settings. ML values are means of fitted row predictions.
+These averages reflect uneven experimental coverage, not controlled material-only
+comparisons or predictions at a requested configuration. Never claim settings-specific
+suitability. If the project requires that, explain the evidence gap.
+performance_source_ids lists every experimental row contributing to each aggregate;
+use those IDs for provenance, not as a claim that an average is one measured specimen.
 Use measured_metrics for numeric statements about peak stress, stiffness or roughness.
 Keep fitted ML estimates internal; do not quote their numeric values in the user-facing
 explanation or limitations. Do not confuse a prediction with a measurement.
@@ -345,7 +348,8 @@ def validate_answer(raw, cards):
         raise ValueError("An unresolved request must not select materials.")
     ids = set()
     for c in cards.values():
-        ids.update([c["performance_source_id"], c["description"]["source_id"]])
+        ids.update(c["performance_source_ids"])
+        ids.add(c["description"]["source_id"])
         ids.update(r["source_id"] for r in c["review_examples"])
     if not isinstance(answer["source_ids"], list) or not all(isinstance(x, str) for x in answer["source_ids"]):
         raise ValueError("Invalid source list.")
@@ -353,12 +357,13 @@ def validate_answer(raw, cards):
         raise ValueError("The answer cited a source outside the retrieved evidence.")
     if answer["status"] == "recommend":
         primary = cards[answer["recommended_material"]]
-        if not {primary["performance_source_id"], primary["description"]["source_id"]}.issubset(answer["source_ids"]):
+        if (not set(primary["performance_source_ids"]) & set(answer["source_ids"])
+                or primary["description"]["source_id"] not in answer["source_ids"]):
             raise ValueError("Recommendation needs experimental and description evidence.")
     return answer
 
 
-def recommend(project, settings, mode="agent"):
+def recommend(project, settings=None, mode="agent"):
     """Same entry point for the website and benchmark. No API call on import."""
     request_check = assess_request(project)
     if request_check["status"] != "ready":
@@ -374,7 +379,7 @@ def recommend(project, settings, mode="agent"):
 
     @tool
     def compare_performance() -> str:
-        """Compare ML peak-stress estimates at the nearest observed settings for all supported materials."""
+        """Compare material-level means of ML peak-stress estimates across all closed-printer rows."""
         calls.append({"tool": "compare_performance"})
         return json.dumps([{k: v for k, v in c.items() if k not in {"description", "review_examples"}}
                            for c in sorted(cards.values(), key=lambda x: -x["predicted_peak_stress_MPa"])])
@@ -389,7 +394,7 @@ def recommend(project, settings, mode="agent"):
         calls.append({"tool": "read_material", "material": material})
         return json.dumps(cards.get(material, {"error": "Unknown material", "supported": list(cards)}))
 
-    prompt = json.dumps({"project": project, "request_assessment": request_check, "requested_settings": settings,
+    prompt = json.dumps({"project": project, "request_assessment": request_check, "comparison_scope": "Material averages across all closed-printer tests; settings ignored",
                          "supported_materials": list(cards)})
     instructions = INSTRUCTIONS
     tools = [compare_performance, read_material] if mode == "agent" else []
@@ -467,7 +472,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 /* Explicit light surfaces keep controls readable even with a dark Streamlit theme. */
 [data-testid="stTextArea"] textarea::placeholder { color:#56665f !important; opacity:1 !important; }
 [data-testid="stTextArea"] textarea { color:#20372e !important; -webkit-text-fill-color:#20372e !important; background:#fff !important; }
-[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:#f0f6f2 !important; color:#20372e !important; }
+[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:#f4efe5 !important; color:#20372e !important; }
 [data-baseweb="select"] span, [data-baseweb="select"] input { color:#20372e !important; -webkit-text-fill-color:#20372e !important; }
 [data-baseweb="select"] svg { fill:#20372e !important; }
 [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"] { background:#fff !important; color:#20372e !important; }
@@ -481,7 +486,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-testid="stNotificationContentWarning"],
 [data-testid="stNotificationContentError"],
 [data-testid="stNotificationContentSuccess"] {
- background:#edf5f1 !important; color:#20372e !important;
+ background:#f4efe5 !important; color:#20372e !important;
  border-radius:8px;
 }
 [data-testid="stAlert"] { border:1px solid #94b3a4; }
@@ -493,7 +498,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 /* Current Streamlit selectbox wrappers can override BaseWeb's background. */
 [data-testid="stSelectbox"] [data-baseweb="select"] > div,
 [data-testid="stSelectbox"] [data-baseweb="select"] > div > div {
- background-color:#f0f6f2 !important; color:#20372e !important;
+ background-color:#f4efe5 !important; color:#20372e !important;
 }
 [data-testid="stSelectbox"] [data-baseweb="select"] * {
  color:#20372e !important; -webkit-text-fill-color:#20372e !important;
@@ -535,6 +540,19 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
  .ff-material { font-size:34px; }
  .ff-bar-row { grid-template-columns:65px 1fr 90px; gap:7px; font-size:12px; }
 }
+/* Tan surfaces for controls, popup menus, messages and expandable boxes. */
+[data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"],
+[data-testid="stExpander"] details, [data-testid="stExpander"] summary,
+[data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input {
+ background:#f4efe5 !important; color:#20372e !important;
+}
+[data-testid="stCheckbox"] [data-baseweb="checkbox"] > span:first-child {
+ background:#f4efe5 !important; border-color:#627466 !important;
+}
+[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > span:first-child {
+ background:#277f6b !important;
+}
+[data-testid="stCheckbox"] svg { fill:white !important; }
 </style>
 """
 
@@ -563,9 +581,7 @@ def comparison_table(cards):
     return pd.DataFrame([{
         "Material": c["material"],
         **c.get("measured_metrics", {}),
-        "Exact settings match": c["exact_settings_match"],
         "Closed-printer experiments": c["sample_count"],
-        **c["settings"],
     } for c in cards])
 
 
@@ -597,18 +613,8 @@ def priority_ranking_from_text(project):
 
 
 def cards_with_measurements(cards):
-    """Also support a recommendation already stored before this display update."""
-    result = []
-    performance = None
-    for card in cards:
-        if "measured_metrics" not in card:
-            if performance is None:
-                performance = load_data()[0]
-            found = performance[(performance.source_id == card["performance_source_id"])
-                                & (performance.Material == card["material"])]
-            card = {**card, "measured_metrics": measured_values(found.iloc[0]) if not found.empty else {}}
-        result.append(card)
-    return result
+    """Evidence cards now already contain material-level measured averages."""
+    return cards
 
 
 def render_evidence(st, cards, priorities=None, limitations=None):
@@ -616,7 +622,8 @@ def render_evidence(st, cards, priorities=None, limitations=None):
     tabs = st.tabs(["Test data", "Material descriptions", "Customer reviews", "Tradeoffs and limitations"])
     with tabs[0]:
         cards = cards_with_measurements(cards)
-        st.markdown("**Measured comparisons for your top priorities**")
+        st.markdown("**Average test results for your top priorities**")
+        st.caption("Material averages across all closed-printer tests; print settings are not matched. Different settings and sample counts can affect comparisons.")
         if priorities:
             st.caption("Shown in the priority order from your last submitted project.")
         else:
@@ -641,8 +648,6 @@ def render_evidence(st, cards, priorities=None, limitations=None):
                     f'<div class="ff-bar-track"><div class="ff-bar {"alt" if index else ""}" style="width:{width:.2f}%"></div></div>'
                     f'<span>{escape(label)}</span></div>', unsafe_allow_html=True)
             st.caption(metric["note"])
-        if any(not c["exact_settings_match"] for c in cards):
-            st.info("An exact settings match is unavailable for at least one material; these measurements use the nearest available experimental settings.")
     with tabs[1]:
         for card in cards:
             st.markdown(f'**{card["material"]}** · `{card["description"]["source_id"]}`')
@@ -667,7 +672,7 @@ def render_evidence(st, cards, priorities=None, limitations=None):
         with st.expander("Tradeoffs and limitations", expanded=True):
             notes = limitations or [
                 "Strength values are specimen indicators, not guarantees for finished parts.",
-                "Exact printing settings may affect results.",
+                "Material averages combine different print settings and unequal sample counts.",
             ]
             for limitation in notes:
                 st.write("• " + limitation)
@@ -744,6 +749,10 @@ def main():
     import streamlit as st
     st.set_page_config(page_title="Filament Finder", page_icon=str(ASSETS / "logo.png") if (ASSETS / "logo.png").exists() else "🧵", layout="wide")
     st.markdown(STYLE, unsafe_allow_html=True)
+    if st.session_state.get("evidence_version") != "material_means_v1":
+        for key in ["result", "submitted_settings", "comparison_selection"]:
+            st.session_state.pop(key, None)
+        st.session_state["evidence_version"] = "material_means_v1"
     with st.container(key="topnav"):
         brand, navigation = st.columns([1, 1.6])
         with brand:
@@ -777,20 +786,18 @@ def main():
             st.write("The notebook cleans the three sources, removes open-printer experiments, and compares random forest regression with a material-average baseline. The selected method adds a predicted peak-stress column to the prepared data.")
             st.write("Recommendations combine fitted specimen-strength estimates, supplied descriptions, and product-specific customer reports. Materials with both experiments and descriptions are supported.")
             st.info("Data scope: closed-printer experiments only. No printer-type selection is needed; this does not establish performance on other printer types.")
-            st.write("The app retrieves the closest observed settings for each material. Its final fitted values are estimates, not new measurements or independent test results. Use the notebook’s held-out results to evaluate model accuracy.")
+            st.write("The app compares material averages across all closed-printer rows, without matching print settings. Mean fitted ML values are estimates, not new measurements or independent test results. Use the notebook’s held-out results to evaluate model accuracy.")
             st.caption("The material-name alias PLA-GLOW assumes the supplied phosphor/phosphorus labels describe the same glow-in-the-dark material. Confirm with the original experimental source.")
             st.caption("Original source URLs and collection dates still need adding to the project documentation. Review examples are not a complete theme analysis. Open-printer rows are excluded from experimental modeling, not from the independently collected review text.")
     elif page == "Compare materials":
         with st.container(border=True, key="panel_compare"):
             st.markdown('<div class="ff-heading">Compare materials</div>', unsafe_allow_html=True)
             result = st.session_state.get("result")
-            settings = st.session_state.get("submitted_settings", {"layer": 0.2, "infill": 50, "speed": 50, "pattern": "grid"})
-            cards = build_evidence(settings, st.session_state.get("submitted_project", ""))
+            cards = build_evidence(project=st.session_state.get("submitted_project", ""))
             choices = list(cards)
             defaults = st.session_state.get("compare_names", ["PLA", "PETG"])
             defaults = [name for name in defaults if name in choices]
             names = st.multiselect("Choose two or more materials", choices, default=defaults, key="comparison_selection")
-            st.caption(f'Requested settings: {settings["layer"]} mm layer · {settings["infill"]}% infill · {settings["speed"]} mm/s · {settings["pattern"]}. Change these in Find a material and submit a project to update them.')
             if len(names) < 2:
                 st.info("Select at least two materials to see a comparison.")
             else:
@@ -837,11 +844,6 @@ def main():
                         selections[index] = selected
                         if selected:
                             priorities[selected] = rank
-                    with st.expander("Print settings (optional)"):
-                        layer = st.selectbox("Layer thickness (mm)", [0.1, 0.2, 0.3], index=1)
-                        infill = st.selectbox("Infill (%)", [20, 50, 80], index=1)
-                        speed = st.selectbox("Speed (mm/s)", [30, 50, 70], index=1)
-                        pattern = st.selectbox("Infill pattern", ["grid", "triangles", "zigzag"])
                     submitted = st.button("Recommend filament", key="submit_recommendation", use_container_width=True)
             if submitted:
                 st.session_state.pop("result", None)
@@ -850,12 +852,10 @@ def main():
                 elif not valid_priority_ranking(priorities):
                     st.warning("Choose a different priority for ranks 1–3. If you select a fifth priority, select a fourth first.")
                 else:
-                    settings = {"layer": layer, "infill": infill, "speed": speed, "pattern": pattern}
                     try:
                         with st.spinner("Checking your request, then comparing material evidence…"):
-                            result = recommend(project + "\n" + format_priority_ranking(priorities), settings)
+                            result = recommend(project + "\n" + format_priority_ranking(priorities))
                             st.session_state["result"] = result
-                            st.session_state["submitted_settings"] = settings
                             st.session_state["submitted_project"] = project + "\n" + format_priority_ranking(priorities)
                             st.session_state["submitted_priorities"] = dict(priorities)
                             # Clear comparison widget state so Compare options uses this result.

@@ -18,7 +18,7 @@ import pandas as pd
 
 from app import DATA, ROOT, INSTRUCTIONS, build_evidence, recommend, validate_answer
 
-SETTINGS = {"layer": 0.2, "infill": 50, "speed": 50, "pattern": "grid"}
+COMPARISON_SCOPE = "Mean across all closed-printer rows for each material; no settings matching"
 # Expected behavior is set BEFORE running; material choices still need human review.
 # These cases evaluate closed-printer recommendations except the explicit printer edges.
 CASES = [
@@ -57,7 +57,7 @@ def cases_table():
 
 def offline_check():
     """Meaningful local checks; these are NOT live LLM benchmark scores."""
-    cards = build_evidence(SETTINGS)
+    cards = build_evidence()
     assert len(cards) == 8
     performance = pd.read_csv(DATA / "performance_prepared.csv")
     assert performance["Printer Type"].eq("closed").all()
@@ -66,13 +66,15 @@ def offline_check():
     assert "PLA-GLOW" in cards and "PETG-CF" not in cards
     for material, card in cards.items():
         assert card["material"] == material
-        source = performance[performance.source_id == card["performance_source_id"]].iloc[0]
-        assert abs(source.predicted_peak_stress_MPa - card["predicted_peak_stress_MPa"]) < 0.001
-        assert card["settings"] == {key: source[key] for key in card["settings"]}
+        sources = performance[performance.Material == material]
+        assert set(card["performance_source_ids"]) == set(sources.source_id)
+        assert abs(sources.predicted_peak_stress_MPa.mean() - card["predicted_peak_stress_MPa"]) < 0.001
+        for metric, value in card["measured_metrics"].items():
+            assert abs(pd.to_numeric(sources[metric]).mean() - value) < 0.000001
     primary = cards["PLA"]
     good = {"status": "recommend", "recommended_material": "PLA", "alternative_material": "PETG",
             "explanation": "Synthetic validator example, not an AI recommendation.", "question": None,
-            "source_ids": [primary["performance_source_id"], primary["description"]["source_id"]],
+            "source_ids": [primary["performance_source_ids"][0], primary["description"]["source_id"]],
             "limitations": ["Synthetic test only"]}
     validate_answer(good, cards)
     for change in [{"recommended_material": "PETG-CF"}, {"source_ids": ["INVENTED"]},
@@ -98,7 +100,7 @@ def run_benchmark():
     cases = cases_table()
     cases.to_csv(run_dir / "cases.csv", index=False)
     config = {"model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), "temperature": 0,
-              "max_steps": 8, "settings": SETTINGS, "instructions": INSTRUCTIONS,
+              "max_steps": 8, "comparison_scope": COMPARISON_SCOPE, "instructions": INSTRUCTIONS,
               "agent_extra_instruction": "Before recommending, call compare_performance and read_material for BOTH selected materials.",
               "baseline": "Same model; no evidence tools; identical available catalog supplied upfront. final_answer still uses smolagents.",
               "python": platform.python_version(), "dependencies": {}, "sha256": {}}
@@ -119,7 +121,7 @@ def run_benchmark():
                    "recommended_material": "", "human_material_fit_0_to_2": "",
                    "human_grounding_0_to_2": "", "human_tradeoffs_0_to_2": "", "human_notes": ""}
             try:
-                result = recommend(case["project"], SETTINGS, mode=mode)
+                result = recommend(case["project"], mode=mode)
                 answer = result["answer"]
                 row.update(schema_and_sources_valid=True,
                            expected_status_match=answer["status"] == case["expected_status"],
