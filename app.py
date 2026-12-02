@@ -550,7 +550,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 /* Explicit light surfaces keep controls readable even with a dark Streamlit theme. */
 [data-testid="stTextArea"] textarea::placeholder { color:#56665f !important; opacity:1 !important; }
 [data-testid="stTextArea"] textarea { color:#20372e !important; -webkit-text-fill-color:#20372e !important; background:#fff !important; }
-[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:#f4efe5 !important; color:#20372e !important; }
+[data-baseweb="select"] > div, [data-baseweb="select"] > div > div { background:#f4f6f1 !important; color:#20372e !important; }
 [data-baseweb="select"] span, [data-baseweb="select"] input { color:#20372e !important; -webkit-text-fill-color:#20372e !important; }
 [data-baseweb="select"] svg { fill:#20372e !important; }
 [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"] { background:#fff !important; color:#20372e !important; }
@@ -564,7 +564,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-testid="stNotificationContentWarning"],
 [data-testid="stNotificationContentError"],
 [data-testid="stNotificationContentSuccess"] {
- background:#f4efe5 !important; color:#20372e !important;
+ background:#f4f6f1 !important; color:#20372e !important;
  border-radius:8px;
 }
 [data-testid="stAlert"] { border:1px solid #94b3a4; }
@@ -576,7 +576,7 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 /* Current Streamlit selectbox wrappers can override BaseWeb's background. */
 [data-testid="stSelectbox"] [data-baseweb="select"] > div,
 [data-testid="stSelectbox"] [data-baseweb="select"] > div > div {
- background-color:#f4efe5 !important; color:#20372e !important;
+ background-color:#f4f6f1 !important; color:#20372e !important;
 }
 [data-testid="stSelectbox"] [data-baseweb="select"] * {
  color:#20372e !important; -webkit-text-fill-color:#20372e !important;
@@ -622,15 +622,36 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"],
 [data-testid="stExpander"] details, [data-testid="stExpander"] summary,
 [data-testid="stTextArea"] textarea, [data-testid="stTextInput"] input {
- background:#f4efe5 !important; color:#20372e !important;
+ background:#f4f6f1 !important; color:#20372e !important;
 }
 [data-testid="stCheckbox"] [data-baseweb="checkbox"] > span:first-child {
- background:#f4efe5 !important; border-color:#627466 !important;
+ background:#f4f6f1 !important; border-color:#627466 !important;
 }
 [data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > span:first-child {
  background:#277f6b !important;
 }
 [data-testid="stCheckbox"] svg { fill:white !important; }
+/* Match every input and message surface to the inactive evidence tabs. */
+.stApp { color-scheme:light; }
+[data-testid="stSelectbox"] [data-baseweb="select"],
+[data-testid="stSelectbox"] [data-baseweb="select"] div,
+[data-testid="stSelectbox"] [role="combobox"],
+[data-baseweb="popover"] [role="listbox"], [role="option"] {
+ background:#f4f6f1 !important; background-color:#f4f6f1 !important;
+ color:#20372e !important;
+}
+[data-testid="stCheckbox"] [role="checkbox"],
+[data-testid="stCheckbox"] [data-baseweb="checkbox"] > div:first-child,
+[data-testid="stCheckbox"] [data-baseweb="checkbox"] > span:first-child,
+[data-testid="stCheckbox"] label > span:first-of-type {
+ background:#f4f6f1 !important; border:1px solid #627466 !important;
+}
+[data-testid="stCheckbox"] [role="checkbox"][aria-checked="true"],
+[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > div:first-child,
+[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > span:first-child,
+[data-testid="stCheckbox"] label:has(input:checked) > span:first-of-type {
+ background:#277f6b !important;
+}
 </style>
 """
 
@@ -762,7 +783,7 @@ def render_recommendation(st, result):
         st.markdown('<div class="ff-heading">Your recommendation</div>', unsafe_allow_html=True)
         if result is None:
             st.markdown('<div class="ff-empty">' + picture("spool_teal.png", "Teal filament spool illustration")
-                        + '<h3>Your next print starts here.</h3><p>Tell us what you’re making and set your priorities. Your recommendation and an alternative will appear here.</p></div>', unsafe_allow_html=True)
+                        + '<h3>Find a filament that fits your project</h3><p>Describe what you’re making and rank at least three priorities. We’ll recommend a filament and an alternative using test data, material descriptions, and customer reviews. Explore the tabs below to compare the evidence and tradeoffs.</p></div>', unsafe_allow_html=True)
             return
         answer = result["answer"]
         if answer["status"] != "recommend":
