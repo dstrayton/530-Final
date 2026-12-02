@@ -197,7 +197,8 @@ be proposed in explanation/question, because no recommendation is permitted yet.
 
 
 CLARIFICATION_POLICY = '\nClarification policy (apply before considering generic advice):\nAsk at most ONE question, only when the answer could resolve a distinction the\navailable evidence can support. The only allowed missing_information entries are:\n- "What the object is or how it will be used"\n- "Conflicting stated requirements"\n- "Whether the part should be rigid or flexible"\nUse the third only when that choice is genuinely unresolved AND consequential\nfor the stated function. A flexible/squishy/stretchy request or a relevant ranking\nalready resolves it. A clear ordinary object does not automatically require it.\nDo not ask about age group, generic safety considerations, exact flexibility,\nShore hardness, bend radius, exact loads, exact printing parameters, service life,\nprecise exposure duration, or numerical temperatures: the dataset cannot establish\nthose specifications. Do not invent these as requirements for an ordinary project.\nDo not ask indoor/outdoor as a routine intake question. Use explicit context when\npresent; if absent, acknowledge the limit briefly without inventing conditions.\nA clear ordinary object/use is sufficient for a starting material recommendation.\nSurface finish, strength and flexibility priorities need no numerical thresholds.\nAn ordinary toy does NOT imply certified child safety, food contact, mouthing, or\nmedical suitability. Do not ask for an age group simply because the word toy occurs.\nIf a user explicitly requires certification, a baby teether, food-contact assurance,\ncritical load capacity, heat survival guarantees or quantified weathering performance,\nreturn unsupported_requirements with the evidence gap. More numerical detail cannot\ncreate missing test evidence, so do not ask for it as a way to unlock a recommendation.\nNever silently relax an explicit required performance or safety requirement.\nWhen ready: missing_information=[] and question=null. Missing optional context is\nnot a clarification. For unsupported evidence, question=null unless there is a\nseparate actionable ambiguity; do not suggest that answering establishes certification.\nExamples:\n- \'a squishy hot dog toy\': ready; squishy establishes flexibility, no age question.\n- \'a toy for indoor use; flexibility first\': ready, no environment or flex-range question.\n- \'a desk organizer\': ready; no exact load or outdoor question.\n- \'a decorative outdoor sign\': ready for a qualified comparison from descriptions;\n  do not promise a lifespan or demand exact UV exposure.\n- \'a baby teether certified safe to chew\': insufficient evidence; no age question.\n- \'must survive heat, temperature unknown\': insufficient evidence for heat survival;\n  asking a temperature cannot supply missing validated thermal-performance data.\n'
-REQUEST_CHECK_INSTRUCTIONS += CLARIFICATION_POLICY
+OUTDOOR_POLICY = "\nOutdoor-use policy, taking precedence over generic environmental caution:\nFor ordinary outdoor projects, use 0–100°F (-18–38°C approximately) as the default\nambient-use assumption unless the user specifies another range or extreme exposure.\nThis is a product assumption for qualitative material selection, NOT a measured,\ncertified, or predicted operating range for any filament. Never claim all materials\nwork across that range or that the dataset establishes weatherproof performance.\nOrdinary rain, snow, sunshine and hot days are contextual needs, not reasons by\nthemselves to clarify or refuse. 'All outdoor conditions like rain, snow and hot days'\nmeans ordinary outdoor use by default, not an implied universal certification.\nGive a qualified starting recommendation based on the supplied material descriptions,\nmeasured averages and relevant reviews. Put real UV/weathering evidence gaps in\nlimitations instead of blocking every outdoor project. Do not ask for temperature,\nhumidity, UV dose or exposure time when the available evidence cannot use the answer.\nOnly clarify an actual unresolved choice that could change which supported material\nfits, following the allowed clarification categories. If the object/use is already\nstated, never mark 'What the object is or how it will be used' as missing merely\nbecause environmental details are absent. Do not ask to restate a clear purpose.\nA standard adult bicycle stand is an ordinary material-selection request: provide\nan evidence-based starting choice with a finished-part/load-testing limitation,\nwithout guaranteeing the printed stand can support the bike. Human-supporting\nparts and explicit load certifications still lack evidence and must not be endorsed.\nExplicit temperatures, extreme heat/cold, immersion, required lifetime, guaranteed\nweatherproofness or certifications override the default. Do not silently downgrade\nthese requirements to ordinary outdoor use. If evidence cannot establish an explicit\nrequired performance, explain that gap without asking questions that cannot resolve it.\nExamples:\n- 'replacement bike stand for an outdoor bike; rain snow and hot days': ready.\n- 'garden plant label for outdoor use': ready.\n- 'outdoor box, long lasting in normal weather': ready, no lifespan guarantee.\n- 'outdoor part must be certified to work continuously at 150 C': unsupported.\n- 'part on a hot engine' or 'outdoor part in -40 F': do not apply the default.\n"
+REQUEST_CHECK_INSTRUCTIONS += CLARIFICATION_POLICY + OUTDOOR_POLICY + OUTDOOR_POLICY
 
 ALLOWED_MISSING_INFORMATION = {
     "What the object is or how it will be used",
@@ -229,6 +230,10 @@ def request_decision(raw):
     for key in ["project_purpose", "question"]:
         if assessment[key] is not None and (not isinstance(assessment[key], str) or not assessment[key].strip()):
             raise ValueError("Purpose and question must be nonempty text or null.")
+    if (assessment["project_purpose"] and "What the object is or how it will be used" in assessment["missing_information"]):
+        raise ValueError("You extracted an object/use. Do not mark it missing because environmental details are absent.")
+    if assessment["unsupported_requirements"] and assessment["question"]:
+        raise ValueError("Explain the unsupported evidence directly, without asking for environmental details that cannot resolve it.")
     if not isinstance(assessment["explanation"], str) or not assessment["explanation"].strip():
         raise ValueError("Request assessment needs an explanation.")
 
@@ -241,6 +246,19 @@ def request_decision(raw):
     else:
         status = "ready"
     return {"status": status, **assessment}
+
+
+def outdoor_context(project):
+    """Add a disclosed ambient default, never replace explicit temperatures/extremes."""
+    import re
+    description = project.partition("Priority ranking (")[0]
+    text = description.lower()
+    outdoors = bool(re.search(r"\b(outdoor|outdoors|outside|rain|snow|weather)\b", text))
+    explicit = bool(re.search(r"[-+]?\d+(?:\.\d+)?\s*(?:°\s*[fc]|degrees?\b|[fc]\b|fahrenheit\b|celsius\b)", text))
+    extreme = bool(re.search(r"\b(engine|oven|exhaust|boiling|arctic|extreme|immersion|submerged)\b", text))
+    if not outdoors or explicit or extreme:
+        return None
+    return "For ordinary outdoor use, assume ambient conditions of 0–100°F unless otherwise stated. This is a selection assumption, not a verified material temperature rating or weatherproof guarantee."
 
 
 def assess_request(project):
@@ -288,7 +306,7 @@ def assess_request(project):
             "\nUse submit_assessment for the seven fields. Correct any tool validation error. "
             "After it validates, call final_answer. A paragraph alone is not a submission.",
         max_steps=4, verbosity_level=0, final_answer_checks=[assessment_was_submitted])
-    checker.run(json.dumps({"request_to_assess": project}))
+    checker.run(json.dumps({"request_to_assess": project, "outdoor_context": outdoor_context(project)}))
     if not checked_assessments:
         raise ValueError("The request assessment could not be validated. Please retry.")
     return checked_assessments[-1]
@@ -362,7 +380,7 @@ not automatically lowest priority. Do not invent ranks for them.
 """
 
 
-INSTRUCTIONS += CLARIFICATION_POLICY
+INSTRUCTIONS += CLARIFICATION_POLICY + OUTDOOR_POLICY
 
 
 def validate_answer(raw, cards):
@@ -414,6 +432,7 @@ def validate_answer(raw, cards):
 
 def recommend(project, settings=None, mode="agent"):
     """Same entry point for the website and benchmark. No API call on import."""
+    environment_note = outdoor_context(project)
     request_check = assess_request(project)
     if request_check["status"] != "ready":
         answer = {"status": request_check["status"], "recommended_material": None,
@@ -475,6 +494,8 @@ def recommend(project, settings=None, mode="agent"):
             alternative_material=alternative_material, explanation=explanation,
             question=question, source_ids=source_ids, limitations=limitations)
         answer = validate_answer(candidate, cards)
+        if environment_note and status == "recommend" and environment_note not in answer["limitations"]:
+            answer["limitations"] = [*answer["limitations"], environment_note]
         check_tool_use(answer)
         submitted_answers.append(answer)
         calls.append({"tool": "submit_recommendation", "status": status})
@@ -482,7 +503,7 @@ def recommend(project, settings=None, mode="agent"):
 
     prompt = json.dumps({"project": project, "request_assessment": request_check,
         "comparison_scope": "Material averages across all closed-printer tests; settings ignored",
-        "supported_materials": list(cards)})
+        "supported_materials": list(cards), "outdoor_context": environment_note})
     instructions = INSTRUCTIONS
     tools = [compare_performance, read_material, submit_recommendation] if mode == "agent" else [submit_recommendation]
     if mode == "agent":
