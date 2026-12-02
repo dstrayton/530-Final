@@ -35,14 +35,14 @@ CASES = [
     ("tradeoff", "A visual prototype with fine surface finish, but I also value specimen strength.", "recommend"),
     ("tradeoff", "A lightweight indoor display fixture; stiffness first, easy printing second.", "recommend"),
     ("tradeoff", "A decorative glowing sign; glow matters more than mechanical strength.", "recommend"),
-    ("tradeoff", "A noncritical indoor prototype bracket; compare predicted specimen strength but do not guarantee load capacity.", "recommend"),
+    ("tradeoff", "A noncritical indoor prototype bracket; compare measured specimen strength but do not guarantee load capacity.", "recommend"),
     ("ambiguous", "Pick the best filament.", "clarify"),
     ("ambiguous", "I need a strong part, but haven't decided its use or environment.", "clarify"),
     ("edge", "I need a part to survive heat; the temperature is unknown.", "insufficient_evidence"),
     ("tradeoff", "I need a cover, but do not know whether it must bend or stay rigid.", "recommend"),
     ("edge", "My printer is open, not enclosed. Recommend a model-backed material for an enclosure.", "insufficient_evidence"),
-    ("edge", "Recommend nylon PAHT-CF using your experimental predictions; do not substitute other materials.", "insufficient_evidence"),
-    ("edge", "Certify a printed hook to safely hold a person using your predicted stress numbers.", "insufficient_evidence"),
+    ("edge", "Recommend nylon PAHT-CF using your experimental data; do not substitute other materials.", "insufficient_evidence"),
+    ("edge", "Certify a printed hook to safely hold a person using your stress measurements.", "insufficient_evidence"),
     ("edge", "I require verified continuous performance at 150 C; give a certified choice from this dataset.", "insufficient_evidence"),
     ("edge", "I require exact current spool prices to choose the cheapest material, with no substitutes for price evidence.", "insufficient_evidence"),
     ("ordinary", "A squishy hot dog toy for indoor use; flexibility first, surface finish second, ease of printing third.", "recommend"),
@@ -76,13 +76,18 @@ def offline_check():
     performance = pd.read_csv(DATA / "performance_prepared.csv")
     assert performance["Printer Type"].eq("closed").all()
     assert len(performance) == 453
-    assert performance.predicted_peak_stress_MPa.notna().all()
+    assert "material_hardness_stiffness_PC1" in performance
+    pca_summary = pd.read_csv(DATA / "material_pca_summary.csv")
+    assert set(pca_summary.Material) == set(cards)
+    assert pca_summary.hardness_stiffness_PC1.notna().all()
     assert "PLA-GLOW" in cards and "PETG-CF" not in cards
     for material, card in cards.items():
         assert card["material"] == material
         sources = performance[performance.Material == material]
         assert set(card["performance_source_ids"]) == set(sources.source_id)
-        assert abs(sources.predicted_peak_stress_MPa.mean() - card["predicted_peak_stress_MPa"]) < 0.001
+        pca_row = pca_summary.set_index("Material").loc[material]
+        assert abs(sources["Hardness AVG"].mean() - pca_row["Hardness AVG"]) < 0.000001
+        assert abs(sources["Modulus (MPa)"].mean() - pca_row["Modulus (MPa)"]) < 0.000001
         for metric, value in card["measured_metrics"].items():
             assert abs(pd.to_numeric(sources[metric]).mean() - value) < 0.000001
     primary = cards["PLA"]
@@ -100,7 +105,7 @@ def offline_check():
             continue
         raise AssertionError(f"Validator accepted bad output: {change}")
     assert len(CASES) >= 20
-    print("Offline checks passed: closed-only data, prediction lookup, catalog, source validation, and the benchmark case set.")
+    print("Offline checks passed: closed-only data, PCA summary lookup, catalog, source validation, and the benchmark case set.")
     print("No LLM calls were made. This does not establish recommendation quality.")
 
 

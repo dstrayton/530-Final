@@ -1,0 +1,54 @@
+{
+  "method": "PCA",
+  "features": [
+    "Hardness AVG",
+    "Modulus (MPa)"
+  ],
+  "fit_unit": "one row per eligible material average",
+  "materials": [
+    "ABS",
+    "PETG",
+    "PLA",
+    "PLA+",
+    "PLA-CF",
+    "PLA-GLOW",
+    "PP",
+    "TPU"
+  ],
+  "closed_rows": 453,
+  "paired_rows": 420,
+  "material_count": 8,
+  "scaler_mean": [
+    63.28089093201183,
+    2153.5999325419834
+  ],
+  "scaler_scale": [
+    20.716333374479504,
+    1138.332011251008
+  ],
+  "components": [
+    [
+      0.7071067811865475,
+      0.7071067811865475
+    ],
+    [
+      0.7071067811865475,
+      -0.7071067811865475
+    ]
+  ],
+  "explained_variance_ratio": [
+    0.98368177563406,
+    0.016318224365940007
+  ],
+  "reconstruction_rmse_standardized": {
+    "Hardness AVG": 0.12774280553494982,
+    "Modulus (MPa)": 0.12774280553494977
+  },
+  "limitations": [
+    "Only eight material averages",
+    "Hardness scale unspecified",
+    "Uneven settings and sample counts",
+    "Averages hide within-material variation",
+    "PC1 is not strength, quality, safety or a certified flexibility rating"
+  ]
+}
