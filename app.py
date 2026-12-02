@@ -1,6 +1,7 @@
 """Run: streamlit run app.py. The benchmark imports the same recommendation function."""
 import json
 import os
+import logging
 from pathlib import Path
 
 import pandas as pd
@@ -129,7 +130,9 @@ def build_evidence(settings=None, project=""):
         description = descriptions[descriptions.Material == material].iloc[0]
         cards[material] = {
             "material": material,
+            "performance_source_id": "AGG-" + material,
             "performance_source_ids": rows.source_id.tolist(),
+            "required_citation_ids": ["AGG-" + material, description.source_id],
             "aggregation": "Mean across all closed-printer rows for this material; print settings are not filtered or matched.",
             "predicted_peak_stress_MPa": round(float(predicted), 3),
             "measured_peak_stress_MPa": averages["Peak Stress (MPa)"],
@@ -155,7 +158,7 @@ descriptions, and product-specific customer reviews. There are no certified
 temperature limits, finished-part load guarantees, current prices, or suitability
 certifications. Scope is filament selection for ordinary prototypes and objects.
 
-Return ONLY a JSON object with these fields:
+Submit these fields through submit_assessment:
 is_relevant: boolean (is this a filament/material request for 3D printing?);
 is_coherent: boolean (is there an understandable request, allowing typos?);
 project_purpose: short string describing the actual stated object/use, or null;
@@ -237,19 +240,47 @@ def assess_request(project):
             "question": "What are you making, and how will it be used?"})
     from smolagents import ToolCallingAgent
 
-    def check_assessment(final_answer, memory, agent):
-        try:
-            request_decision(final_answer)
-        except (ValueError, TypeError, KeyError) as error:
-            raise AssertionError("Return the complete request-assessment JSON object. " + str(error)) from error
+    from smolagents import tool
+    checked_assessments = []
+
+    @tool
+    def submit_assessment(is_relevant: bool, is_coherent: bool,
+                          project_purpose: str | None, missing_information: list[str],
+                          unsupported_requirements: list[str], explanation: str,
+                          question: str | None) -> str:
+        """Submit a structured scope assessment for validation before finishing.
+
+        Args:
+            is_relevant: Whether the request concerns 3D printing filament.
+            is_coherent: Whether the request is understandable.
+            project_purpose: Stated object and use, or null when absent.
+            missing_information: Essential unanswered questions.
+            unsupported_requirements: Requirements the evidence cannot establish.
+            explanation: Concise reason for the assessment.
+            question: One clarification question, or null.
+        """
+        candidate = dict(is_relevant=is_relevant, is_coherent=is_coherent,
+            project_purpose=project_purpose, missing_information=missing_information,
+            unsupported_requirements=unsupported_requirements,
+            explanation=explanation, question=question)
+        checked = request_decision(candidate)
+        checked_assessments.append(checked)
+        return "Assessment validated. Call final_answer to finish."
+
+    def assessment_was_submitted(final_answer, memory, agent):
+        assert checked_assessments, "Call submit_assessment with all seven fields before final_answer."
         return True
 
-    checker = ToolCallingAgent(model=make_model(), tools=[],
-        instructions=REQUEST_CHECK_INSTRUCTIONS, max_steps=3, verbosity_level=0,
-        final_answer_checks=[check_assessment])
-    raw = checker.run(json.dumps({"request_to_assess": project}))
-    # Validate again in case the agent exhausted its correction steps.
-    return request_decision(raw)
+    checker = ToolCallingAgent(model=make_model(), tools=[submit_assessment],
+        instructions=REQUEST_CHECK_INSTRUCTIONS +
+            "\nUse submit_assessment for the seven fields. Correct any tool validation error. "
+            "After it validates, call final_answer. A paragraph alone is not a submission.",
+        max_steps=4, verbosity_level=0, final_answer_checks=[assessment_was_submitted])
+    checker.run(json.dumps({"request_to_assess": project}))
+    if not checked_assessments:
+        raise ValueError("The request assessment could not be validated. Please retry.")
+    return checked_assessments[-1]
+
 
 
 INSTRUCTIONS = """You help students and makers choose 3D printing filament.
@@ -270,7 +301,9 @@ matching, or ranking by print settings. ML values are means of fitted row predic
 These averages reflect uneven experimental coverage, not controlled material-only
 comparisons or predictions at a requested configuration. Never claim settings-specific
 suitability. If the project requires that, explain the evidence gap.
-performance_source_ids lists every experimental row contributing to each aggregate;
+performance_source_id is the AGG identifier for a material mean, not one specimen.
+required_citation_ids gives its aggregate and description IDs; include both for the
+primary recommendation. performance_source_ids lists the backing rows when present;
 use those IDs for provenance, not as a claim that an average is one measured specimen.
 Use measured_metrics for numeric statements about peak stress, stiffness or roughness.
 Keep fitted ML estimates internal; do not quote their numeric values in the user-facing
@@ -292,7 +325,7 @@ temperature certification, or absent evidence return insufficient_evidence.
 For ordinary clear projects, recommend a material and a distinct alternative. Compare
 the ML predictions when strength is important, but do not choose only by strength.
 Cite supplied source IDs inline in the explanation, such as [EXP-001].
-Return ONLY one JSON object with these keys:
+Submit these fields through submit_recommendation:
 status: recommend, clarify, or insufficient_evidence;
 recommended_material: catalog material or null;
 alternative_material: another catalog material or null;
@@ -328,7 +361,7 @@ def validate_answer(raw, cards):
         answer = json.loads(text)
     required = {"status", "recommended_material", "alternative_material", "explanation",
                 "question", "source_ids", "limitations"}
-    if set(answer) != required or answer["status"] not in {"recommend", "clarify", "insufficient_evidence"}:
+    if not isinstance(answer, dict) or set(answer) != required or answer["status"] not in {"recommend", "clarify", "insufficient_evidence"}:
         raise ValueError("The model did not return the required answer structure.")
     if not isinstance(answer["explanation"], str) or not answer["explanation"].strip():
         raise ValueError("Missing explanation.")
@@ -349,6 +382,7 @@ def validate_answer(raw, cards):
     ids = set()
     for c in cards.values():
         ids.update(c["performance_source_ids"])
+        ids.add(c["performance_source_id"])
         ids.add(c["description"]["source_id"])
         ids.update(r["source_id"] for r in c["review_examples"])
     if not isinstance(answer["source_ids"], list) or not all(isinstance(x, str) for x in answer["source_ids"]):
@@ -357,7 +391,7 @@ def validate_answer(raw, cards):
         raise ValueError("The answer cited a source outside the retrieved evidence.")
     if answer["status"] == "recommend":
         primary = cards[answer["recommended_material"]]
-        if (not set(primary["performance_source_ids"]) & set(answer["source_ids"])
+        if (not ({primary["performance_source_id"]} | set(primary["performance_source_ids"])) & set(answer["source_ids"])
                 or primary["description"]["source_id"] not in answer["source_ids"]):
             raise ValueError("Recommendation needs experimental and description evidence.")
     return answer
@@ -376,12 +410,16 @@ def recommend(project, settings=None, mode="agent"):
     from smolagents import ToolCallingAgent, tool
     cards = build_evidence(settings, project)
     calls = []
+    submitted_answers = []
+
+    def public_card(card):
+        return {key: value for key, value in card.items() if key != "performance_source_ids"}
 
     @tool
     def compare_performance() -> str:
         """Compare material-level means of ML peak-stress estimates across all closed-printer rows."""
         calls.append({"tool": "compare_performance"})
-        return json.dumps([{k: v for k, v in c.items() if k not in {"description", "review_examples"}}
+        return json.dumps([{k: v for k, v in public_card(c).items() if k not in {"description", "review_examples"}}
                            for c in sorted(cards.values(), key=lambda x: -x["predicted_peak_stress_MPa"])])
 
     @tool
@@ -392,41 +430,70 @@ def recommend(project, settings=None, mode="agent"):
             material: Exact material name from the supported catalog.
         """
         calls.append({"tool": "read_material", "material": material})
-        return json.dumps(cards.get(material, {"error": "Unknown material", "supported": list(cards)}))
+        return json.dumps(public_card(cards[material]) if material in cards else {"error": "Unknown material", "supported": list(cards)})
 
-    prompt = json.dumps({"project": project, "request_assessment": request_check, "comparison_scope": "Material averages across all closed-printer tests; settings ignored",
-                         "supported_materials": list(cards)})
+    def check_tool_use(answer):
+        if mode == "agent" and answer["status"] == "recommend":
+            read_names = {call.get("material") for call in calls if call["tool"] == "read_material"}
+            if not any(call["tool"] == "compare_performance" for call in calls):
+                raise ValueError("Call compare_performance before submitting a recommendation.")
+            if not {answer["recommended_material"], answer["alternative_material"]}.issubset(read_names):
+                raise ValueError("Call read_material for BOTH selected materials before submitting.")
+
+    @tool
+    def submit_recommendation(status: str, recommended_material: str | None,
+                              alternative_material: str | None, explanation: str,
+                              question: str | None, source_ids: list[str],
+                              limitations: list[str]) -> str:
+        """Validate the complete structured decision. Correct errors before finishing.
+
+        Args:
+            status: recommend, clarify, or insufficient_evidence.
+            recommended_material: Exact catalog material, or null for non-recommendation.
+            alternative_material: Different catalog material, or null for non-recommendation.
+            explanation: Evidence-based explanation, without numeric fitted ML estimates.
+            question: Focused clarification question, or null if none is needed.
+            source_ids: Actual evidence identifiers used; include both required_citation_ids from the primary material card when recommending.
+            limitations: Relevant evidence gaps and tradeoffs.
+        """
+        candidate = dict(status=status, recommended_material=recommended_material,
+            alternative_material=alternative_material, explanation=explanation,
+            question=question, source_ids=source_ids, limitations=limitations)
+        answer = validate_answer(candidate, cards)
+        check_tool_use(answer)
+        submitted_answers.append(answer)
+        calls.append({"tool": "submit_recommendation", "status": status})
+        return "Decision validated. Call final_answer to finish."
+
+    prompt = json.dumps({"project": project, "request_assessment": request_check,
+        "comparison_scope": "Material averages across all closed-printer tests; settings ignored",
+        "supported_materials": list(cards)})
     instructions = INSTRUCTIONS
-    tools = [compare_performance, read_material] if mode == "agent" else []
+    tools = [compare_performance, read_material, submit_recommendation] if mode == "agent" else [submit_recommendation]
     if mode == "agent":
         instructions += "\nBefore recommending, call compare_performance and read_material for BOTH selected materials."
     else:
-        # Same evidence budget available to the agent, supplied upfront to the baseline.
-        prompt += "\nFull evidence catalog:\n" + json.dumps(cards)
-    # Keep the final-answer formatting fix from the successful local test.
-    instructions += "\nPass the complete seven-key structured object to final_answer, not only a paragraph."
+        prompt += "\nFull evidence catalog:\n" + json.dumps({name: public_card(card) for name, card in cards.items()})
+    instructions += (
+        "\nSubmit your seven fields through submit_recommendation, not a JSON paragraph in final_answer. "
+        "For a recommendation copy the primary card's required_citation_ids into source_ids, "
+        "plus other sources actually used. An AGG ID cites the average, not an individual test. "
+        "Correct tool errors; once the submission validates, call final_answer to finish.")
 
     def check_final_answer(final_answer, memory, agent):
-        try:
-            checked = validate_answer(final_answer, cards)
-        except (ValueError, TypeError, KeyError) as error:
-            raise AssertionError("Return the complete seven-key JSON object. " + str(error)) from error
-        if mode == "agent" and checked["status"] == "recommend":
-            read_names = {call.get("material") for call in calls if call["tool"] == "read_material"}
-            assert any(call["tool"] == "compare_performance" for call in calls), "Call compare_performance first."
-            assert {checked["recommended_material"], checked["alternative_material"]}.issubset(read_names), "Read both selected materials before finishing."
+        assert submitted_answers, "Call submit_recommendation with all seven fields; fix any tool errors first."
+        check_tool_use(validate_answer(submitted_answers[-1], cards))
         return True
 
     agent = ToolCallingAgent(model=make_model(), tools=tools, instructions=instructions,
-                             max_steps=8, verbosity_level=0,
-                             final_answer_checks=[check_final_answer])
-    raw = agent.run(prompt)
-    answer = validate_answer(raw, cards)
-    if mode == "agent" and answer["status"] == "recommend":
-        read_names = {c.get("material") for c in calls if c["tool"] == "read_material"}
-        if not any(c["tool"] == "compare_performance" for c in calls) or not {
-                answer["recommended_material"], answer["alternative_material"]}.issubset(read_names):
-            raise ValueError("The agent did not check both recommendations with the required tools.")
+        max_steps=8, verbosity_level=0, final_answer_checks=[check_final_answer])
+    agent.run(prompt)
+    # Never parse the final prose or turn an exhausted run into a recommendation.
+    if not submitted_answers:
+        raise ValueError("The agent could not submit a validated decision. Please retry.")
+    answer = validate_answer(submitted_answers[-1], cards)
+    check_tool_use(answer)
+
     return {"answer": answer, "tool_calls": calls, "evidence": cards, "request_check": request_check,
             "model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), "mode": mode}
 
@@ -861,7 +928,16 @@ def main():
                             # Clear comparison widget state so Compare options uses this result.
                             st.session_state.pop("comparison_selection", None)
                     except Exception as error:
-                        st.error(f"Could not produce a checked recommendation ({type(error).__name__}). Check your API settings and try again.")
+                        # Log only the exception category; provider exceptions may include sensitive URLs.
+                        logging.getLogger(__name__).error("Recommendation failed: %s", type(error).__name__)
+                        if isinstance(error, (ValueError, TypeError, KeyError, AssertionError)):
+                            st.error("The AI could not produce a validated decision. Please try again; no unchecked recommendation was displayed.")
+                        elif type(error).__name__ == "AuthenticationError":
+                            st.error("The AI provider rejected the credentials. Check the API key in Streamlit Secrets.")
+                        elif type(error).__name__ == "RateLimitError":
+                            st.error("The AI provider reported a rate or quota limit. Wait briefly, then check your account limits if it continues.")
+                        else:
+                            st.error("The AI request could not finish. Please try again shortly.")
         with right:
             result = st.session_state.get("result")
             render_recommendation(st, result)
