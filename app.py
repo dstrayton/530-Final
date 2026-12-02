@@ -176,7 +176,7 @@ gibberish are not ready. A harmless typo alone is not a reason to reject a reque
 Examples:
 - 'Pick the best filament': purpose=null; missing_information includes object/use.
 - 'A strong part but no use or environment decided': purpose=null; ask what it does.
-- 'A part must survive heat; temperature unknown': missing_information includes temperature.
+- 'A part must survive heat; temperature unknown': unsupported_requirements includes absent thermal-performance testing.
 - 'A rigid indoor electronics enclosure with a clean finish': clear purpose; ready.
 - 'A flexible bumper for a desk toy': clear purpose; ready.
 - 'A part must be completely rigid and freely flexible in the same place under the
@@ -194,6 +194,16 @@ details alone are not a block. If an essential question IS unanswered, never mar
 resolved merely because the user supplied a priority ranking. No material names should
 be proposed in explanation/question, because no recommendation is permitted yet.
 """
+
+
+CLARIFICATION_POLICY = '\nClarification policy (apply before considering generic advice):\nAsk at most ONE question, only when the answer could resolve a distinction the\navailable evidence can support. The only allowed missing_information entries are:\n- "What the object is or how it will be used"\n- "Conflicting stated requirements"\n- "Whether the part should be rigid or flexible"\nUse the third only when that choice is genuinely unresolved AND consequential\nfor the stated function. A flexible/squishy/stretchy request or a relevant ranking\nalready resolves it. A clear ordinary object does not automatically require it.\nDo not ask about age group, generic safety considerations, exact flexibility,\nShore hardness, bend radius, exact loads, exact printing parameters, service life,\nprecise exposure duration, or numerical temperatures: the dataset cannot establish\nthose specifications. Do not invent these as requirements for an ordinary project.\nDo not ask indoor/outdoor as a routine intake question. Use explicit context when\npresent; if absent, acknowledge the limit briefly without inventing conditions.\nA clear ordinary object/use is sufficient for a starting material recommendation.\nSurface finish, strength and flexibility priorities need no numerical thresholds.\nAn ordinary toy does NOT imply certified child safety, food contact, mouthing, or\nmedical suitability. Do not ask for an age group simply because the word toy occurs.\nIf a user explicitly requires certification, a baby teether, food-contact assurance,\ncritical load capacity, heat survival guarantees or quantified weathering performance,\nreturn unsupported_requirements with the evidence gap. More numerical detail cannot\ncreate missing test evidence, so do not ask for it as a way to unlock a recommendation.\nNever silently relax an explicit required performance or safety requirement.\nWhen ready: missing_information=[] and question=null. Missing optional context is\nnot a clarification. For unsupported evidence, question=null unless there is a\nseparate actionable ambiguity; do not suggest that answering establishes certification.\nExamples:\n- \'a squishy hot dog toy\': ready; squishy establishes flexibility, no age question.\n- \'a toy for indoor use; flexibility first\': ready, no environment or flex-range question.\n- \'a desk organizer\': ready; no exact load or outdoor question.\n- \'a decorative outdoor sign\': ready for a qualified comparison from descriptions;\n  do not promise a lifespan or demand exact UV exposure.\n- \'a baby teether certified safe to chew\': insufficient evidence; no age question.\n- \'must survive heat, temperature unknown\': insufficient evidence for heat survival;\n  asking a temperature cannot supply missing validated thermal-performance data.\n'
+REQUEST_CHECK_INSTRUCTIONS += CLARIFICATION_POLICY
+
+ALLOWED_MISSING_INFORMATION = {
+    "What the object is or how it will be used",
+    "Conflicting stated requirements",
+    "Whether the part should be rigid or flexible",
+}
 
 
 def request_decision(raw):
@@ -214,6 +224,8 @@ def request_decision(raw):
     for key in ["missing_information", "unsupported_requirements"]:
         if not isinstance(assessment[key], list) or not all(isinstance(x, str) and x.strip() for x in assessment[key]):
             raise ValueError("Missing/unsupported requirements must be lists of text.")
+    if not set(assessment["missing_information"]).issubset(ALLOWED_MISSING_INFORMATION):
+        raise ValueError("Clarify only an unknown object/use, conflicting requirements, or a consequential unresolved rigid/flexible choice. Optional details and unsupported specifications must not block an ordinary project.")
     for key in ["project_purpose", "question"]:
         if assessment[key] is not None and (not isinstance(assessment[key], str) or not assessment[key].strip()):
             raise ValueError("Purpose and question must be nonempty text or null.")
@@ -235,7 +247,7 @@ def assess_request(project):
     """A small smolagents step checks scope and essential information first."""
     if not project.strip():
         return request_decision({"is_relevant": True, "is_coherent": True,
-            "project_purpose": None, "missing_information": ["No project description"],
+            "project_purpose": None, "missing_information": ["What the object is or how it will be used"],
             "unsupported_requirements": [], "explanation": "Please describe what you want to print.",
             "question": "What are you making, and how will it be used?"})
     from smolagents import ToolCallingAgent
@@ -254,7 +266,7 @@ def assess_request(project):
             is_relevant: Whether the request concerns 3D printing filament.
             is_coherent: Whether the request is understandable.
             project_purpose: Stated object and use, or null when absent.
-            missing_information: Essential unanswered questions.
+            missing_information: Zero or more exact permitted phrases from the clarification policy; never optional context.
             unsupported_requirements: Requirements the evidence cannot establish.
             explanation: Concise reason for the assessment.
             question: One clarification question, or null.
@@ -335,7 +347,7 @@ source_ids: list of supplied IDs actually used;
 limitations: list of specific limitations.
 For non-recommend status both material fields must be null.
 The prior request check does not guarantee adequate material evidence. If the
-retrieved evidence leaves an essential requirement unanswered or conflicting,
+retrieved evidence leaves an explicitly required property unsupported or requirements conflicting,
 return clarify or insufficient_evidence, not a speculative recommendation.
 Do not fill gaps using assumptions. A recommend response must have question=null.
 For a non-recommend response, do not name a substitute or 'best guess' material in
@@ -348,6 +360,9 @@ Respect their relative order; do not interpret these ranks as 1-low/5-high ratin
 Users may rank only three or four priorities. Unranked priorities are unspecified,
 not automatically lowest priority. Do not invent ranks for them.
 """
+
+
+INSTRUCTIONS += CLARIFICATION_POLICY
 
 
 def validate_answer(raw, cards):
