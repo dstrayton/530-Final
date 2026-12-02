@@ -515,11 +515,7 @@ def recommend(project, settings=None, mode="agent"):
 
 # The UI stays in this file so the project still has three main code files.
 ASSETS = ROOT / "assets"
-MATERIAL_ART = {
-    "PLA": "spool_teal.png", "PLA+": "spool_teal.png", "PETG": "spool_teal.png",
-    "ABS": "spool_teal.png", "PP": "spool_teal.png", "PLA-GLOW": "spool_teal.png",
-    "PLA-CF": "spool_carbon.png", "TPU": "spool_flexible.png",
-}
+MATERIAL_ART = {'PLA': 'spool_pla.png', 'PLA+': 'spool_pla_plus.png', 'PETG': 'spool_petg.png', 'ABS': 'spool_abs.png', 'PP': 'spool_pp.png', 'PLA-GLOW': 'spool_pla_glow.png', 'PLA-CF': 'spool_pla_cf.png', 'TPU': 'spool_tpu.png'}
 
 STYLE = """
 <style>
@@ -896,7 +892,7 @@ def main():
                     project = st.text_area("What are you making?", height=115,
                         placeholder="A rigid indoor electronics enclosure with a clean finish.")
                     st.markdown("**Rank your priorities**")
-                    st.caption("1 = highest priority · 5 = lowest priority")
+                    st.caption("1 = most important. Choose at least three priorities in order of importance.")
 
                     def clear_optional_ranks():
                         if not st.session_state.get("include_rank_4", False):
