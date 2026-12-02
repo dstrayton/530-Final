@@ -749,7 +749,7 @@ def render_evidence(st, cards, priorities=None, limitations=None):
                     f'<div class="ff-bar-track"><div class="ff-bar {"alt" if index else ""}" style="width:{width:.2f}%"></div></div>'
                     f'<span>{escape(label)}</span></div>', unsafe_allow_html=True)
             st.caption(metric["note"])
-        if priorities and "Flexibility" in priorities:
+        if priorities and {"Flexibility", "Stiffness"}.intersection(priorities):
             render_pca_profile(st, cards)
     with tabs[1]:
         for card in cards:
