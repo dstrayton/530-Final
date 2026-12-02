@@ -473,8 +473,31 @@ p,label,li,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"], [role="option"] { background:#fff !important; color:#20372e !important; }
 [role="option"] * { color:#20372e !important; }
 [role="option"]:hover, [role="option"][aria-selected="true"] { background:#ccebdd !important; }
-[data-testid="stAlert"] { background:#edf5f1 !important; color:#20372e !important; border:1px solid #94b3a4; }
-[data-testid="stAlert"] p, [data-testid="stAlert"] li, [data-testid="stAlert"] svg { color:#20372e !important; }
+/* Streamlit versions style the inner alert container, not only stAlert. */
+[data-testid="stAlert"],
+[data-testid="stAlertContainer"],
+[data-testid="stAlert"] > div,
+[data-testid="stNotificationContentInfo"],
+[data-testid="stNotificationContentWarning"],
+[data-testid="stNotificationContentError"],
+[data-testid="stNotificationContentSuccess"] {
+ background:#edf5f1 !important; color:#20372e !important;
+ border-radius:8px;
+}
+[data-testid="stAlert"] { border:1px solid #94b3a4; }
+[data-testid="stAlert"] *, [data-testid="stAlertContainer"] * {
+ color:#20372e !important; -webkit-text-fill-color:#20372e !important;
+}
+[data-testid="stAlert"] a { text-decoration:underline; }
+[data-testid="stAlert"] svg, [data-testid="stAlertContainer"] svg { color:#277f6b !important; }
+/* Current Streamlit selectbox wrappers can override BaseWeb's background. */
+[data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stSelectbox"] [data-baseweb="select"] > div > div {
+ background-color:#f0f6f2 !important; color:#20372e !important;
+}
+[data-testid="stSelectbox"] [data-baseweb="select"] * {
+ color:#20372e !important; -webkit-text-fill-color:#20372e !important;
+}
 [data-testid="stCaptionContainer"] p { color:#465b52 !important; }
 [data-testid="stExpander"] details, [data-testid="stExpander"] summary { background:#fff; color:#20372e; }
 [data-testid="stSlider"] [data-baseweb="slider"]>div>div { background:#a9decc; }
