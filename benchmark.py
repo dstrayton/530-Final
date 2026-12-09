@@ -22,6 +22,7 @@ COMPARISON_SCOPE = "Mean across all closed-printer rows for each material; no se
 # Expected behavior is set BEFORE running; material choices still need human review.
 # These cases evaluate closed-printer recommendations except the explicit printer edges.
 CASES = [
+    ("ordinary", "A simple indoor desk organizer. Cost first, ease of printing second, surface finish third; compare the supplied reference prices.", "recommend"),
     ("ordinary", "A decorative indoor desk figure; prioritize ease of printing.", "recommend"),
     ("ordinary", "A rigid indoor electronics enclosure; prioritize clean finish.", "recommend"),
     ("ordinary", "A flexible non-load-bearing bumper for a desk toy.", "recommend"),
@@ -81,6 +82,16 @@ def offline_check():
     assert set(pca_summary.Material) == set(cards)
     assert pca_summary.hardness_stiffness_PC1.notna().all()
     assert "PLA-GLOW" in cards and "PETG-CF" not in cards
+    from app import format_priority_ranking, priority_ranking_from_text, review_queries, available_priority_choices
+    prices = {"PLA": 13.99, "PETG": 15.39, "TPU": 29.99, "PLA+": 15.99,
+              "PLA-CF": 21.84, "PLA-GLOW": 25.99, "PP": 32.99, "ABS": 17.99}
+    assert {name: card["cost_usd"] for name, card in cards.items()} == prices
+    ranking = {"Cost": 1, "Ease of printing": 2, "Surface finish": 3}
+    text = "A desk organizer.\n" + format_priority_ranking(ranking)
+    assert priority_ranking_from_text(text) == ranking
+    assert "price" in review_queries(text)[1]
+    assert "Cost" not in available_priority_choices(1, ["Cost", "", "", "", ""])
+    assert "Cost" in available_priority_choices(0, ["Cost", "", "", "", ""])
     for material, card in cards.items():
         assert card["material"] == material
         sources = performance[performance.Material == material]
@@ -105,7 +116,7 @@ def offline_check():
             continue
         raise AssertionError(f"Validator accepted bad output: {change}")
     assert len(CASES) >= 20
-    print("Offline checks passed: closed-only data, PCA summary lookup, catalog, source validation, and the benchmark case set.")
+    print("Offline checks passed: reference prices, Cost ranking, unique selections, closed-only data, PCA summary lookup, catalog, source validation, and benchmark cases.")
     print("No LLM calls were made. This does not establish recommendation quality.")
 
 
